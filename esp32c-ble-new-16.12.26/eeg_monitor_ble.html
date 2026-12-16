@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32-C3 · 8-channel EEG monitor (Bluetooth / USB)</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--border:#304157;--text:#e8eff9;--muted:#a9bad1;--green:#74e4b1;--red:#ff8b91}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1440px;margin:auto;padding:18px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:0 0 12px}
+.sub,.small{color:var(--muted);font-size:12px}.small{margin-top:8px}
+.top{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:15px}
+.pill{padding:7px 12px;border:1px solid var(--border);border-radius:18px;color:var(--muted)}
+.pill.on{color:var(--green);border-color:#367c65}.pill.err{color:var(--red);border-color:#8b424d}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:15px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px}
+label.chk{flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text);min-height:39px}
+label.chk input{min-height:0;width:18px;height:18px;accent-color:#5fcaff}
+input,select,button{font:inherit;border-radius:6px;border:1px solid #465a73;padding:9px 11px;min-height:39px;background:#101b2a;color:var(--text)}
+button{cursor:pointer;background:#233852}button.primary{background:#155c82;border-color:#327da4}
+button:disabled{opacity:.45;cursor:not-allowed}button:hover:not(:disabled){filter:brightness(1.15)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #5fcaff;outline-offset:2px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.metric{border:1px solid var(--border);border-radius:7px;padding:10px}
+.metric span{font-size:11px;color:var(--muted)}
+.metric strong{display:block;font-size:20px;font-variant-numeric:tabular-nums;margin-top:3px}
+.scope-wrap{overflow:hidden;border:1px solid var(--border);border-radius:7px}
+canvas{width:100%;height:620px;display:block;background:#08101d}
+.log{height:150px;overflow:auto;background:#091321;border-radius:6px;padding:9px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px ui-monospace,Consolas,monospace}
+@media(max-width:760px){.wrap{padding:10px}canvas{height:540px}}
+</style>
+</head>
+<body><main class="wrap">
+
+<div class="top">
+  <div><h1>8-channel EEG monitor</h1>
+  <div class="sub">ESP32-C3 virtual ADS131M08 · Bluetooth LE or USB serial · values in µV</div></div>
+  <span class="pill" id="status">● Disconnected</span>
+</div>
+
+<section class="panel">
+  <div class="row">
+    <button id="bBle" class="primary">Connect Bluetooth</button>
+    <button id="bUsb">Connect USB serial</button>
+    <button id="bDemo">Demo signal</button>
+    <button id="bOff" disabled>Disconnect</button>
+    <label class="chk"><input type="checkbox" id="all"> Show all Bluetooth devices</label>
+    <label>USB baud<input id="baud" type="number" value="500000" style="width:110px"></label>
+  </div>
+  <div class="small">Bluetooth expects the BLE sketch (service UUID 12345678-1234-5678-1234-56789abcdef0, one 24-byte notification per frame: 8 × signed 24-bit little-endian µV). USB expects text lines <code>CH1,…,CH8</code> as in the original sketch. If the Bluetooth list is empty, tick “Show all Bluetooth devices” to check whether the browser sees the board at all.</div>
+</section>
+
+<section class="panel">
+  <div class="metrics">
+    <div class="metric"><span>Source</span><strong id="mSrc">—</strong></div>
+    <div class="metric"><span>Frames / s</span><strong id="mFps">0</strong></div>
+    <div class="metric"><span>Total frames</span><strong id="mTot">0</strong></div>
+    <div class="metric"><span>Bad packets / lines</span><strong id="mBad">0</strong></div>
+  </div>
+  <div class="small">Frames / s should be about 250. The Bluetooth packets carry no counter, so lost notifications cannot be detected here, only a low frame rate.</div>
+</section>
+
+<section class="panel">
+  <div class="row" style="justify-content:space-between;margin-bottom:12px">
+    <h2>Eight channels</h2>
+    <div class="row">
+      <label>Points on screen<select id="win"><option>250</option><option selected>500</option><option>1000</option><option>2000</option></select></label>
+      <label>Scale<select id="scale"><option value="auto" selected>Auto per channel</option><option value="100">±100 µV</option><option value="1000">±1 000 µV</option><option value="10000">±10 000 µV</option><option value="100000">±100 000 µV</option></select></label>
+      <button id="bClear">Clear</button>
+    </div>
+  </div>
+  <div class="scope-wrap"><canvas id="scope" aria-label="Eight channel oscilloscope"></canvas></div>
+  <div class="small">The trace sweeps left to right and overwrites from the left at the end; the white cursor marks the newest sample. Filters affect only what is drawn.</div>
+</section>
+
+<section class="panel">
+  <h2>Display filters (in the browser)</h2>
+  <div class="row">
+    <label>Sample rate Fs (Hz)<input id="fs" type="number" value="250" min="50" max="4000" style="width:100px"></label>
+    <label class="chk"><input type="checkbox" id="dc"> DC removal (0.5 Hz high-pass)</label>
+    <label class="chk"><input type="checkbox" id="nt"> Mains notch</label>
+    <label>Mains<select id="hz"><option value="50" selected>50 Hz</option><option value="60">60 Hz</option></select></label>
+    <label>Notch order<select id="ord"><option value="1" selected>2 (one biquad)</option><option value="2">4 (two biquads)</option></select></label>
+  </div>
+  <div class="small" id="fInfo"></div>
+</section>
+
+<section class="panel">
+  <h2>Log</h2>
+  <div class="log" id="log" role="log" aria-live="polite"></div>
+</section>
+</main>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const CH = 8, FRAME_BYTES = CH * 3, GAP = 8;
+const SERVICE = '12345678-1234-5678-1234-56789abcdef0';
+const CHAR    = '12345678-1234-5678-1234-56789abcdef1';
+const COLORS = ['#65d0ff','#ffb76c','#77e4b9','#f38fb9','#c4a5ff','#f0db74','#73bfd7','#ff8585'];
+
+let range = 500, data = [], valid, head = 0;
+let total = 0, bad = 0, frames = 0, lastTick = performance.now();
+let source = '—', dev = null, port = null, reader = null, keepReading = false, demoTimer = null;
+
+// ---------- log / status ----------
+function log(m) {
+  const a = $('log');
+  a.textContent += (a.textContent ? '\n' : '') + '[' + new Date().toLocaleTimeString() + '] ' + m;
+  const l = a.textContent.split('\n'); if (l.length > 200) a.textContent = l.slice(-150).join('\n');
+  a.scrollTop = a.scrollHeight;
+}
+function setState(text, ok, err) {
+  $('status').textContent = '● ' + text;
+  $('status').className = 'pill ' + (ok ? 'on' : err ? 'err' : '');
+  const busy = ok || text === 'Connecting…';
+  $('bBle').disabled = $('bUsb').disabled = $('bDemo').disabled = busy;
+  $('bOff').disabled = !busy;
+}
+
+// ---------- trace buffer ----------
+function alloc() {
+  range = Number($('win').value) || 500;
+  data = Array.from({length: CH}, () => new Float32Array(range));
+  valid = new Uint8Array(range); head = 0;
+}
+
+// ---------- filters ----------
+let hpX = new Float64Array(CH), hpY = new Float64Array(CH), primed = new Uint8Array(CH);
+let nz = [], k = null, R = 0.99;
+function setupFilters() {
+  const fs = Number($('fs').value) || 250, f0 = Number($('hz').value);
+  R = 1 - 2 * Math.PI * 0.5 / fs;
+  hpX.fill(0); hpY.fill(0); primed.fill(0);
+  nz = Array.from({length: CH}, () => [{x1:0,x2:0,y1:0,y2:0}, {x1:0,x2:0,y1:0,y2:0}]);
+  if (fs > 2 * f0) {
+    const w = 2 * Math.PI * f0 / fs, alpha = Math.sin(w) / (2 * (f0 / 3)), a0 = 1 + alpha;
+    k = {b0: 1 / a0, b1: -2 * Math.cos(w) / a0, a1: -2 * Math.cos(w) / a0, a2: (1 - alpha) / a0};
+  } else k = null;
+  $('fInfo').textContent = ($('nt').checked && !k) ? 'Notch needs Fs above twice the mains frequency.' :
+    'DC removal ' + ($('dc').checked ? 'on' : 'off') + ' · notch ' + ($('nt').checked ? $('hz').value + ' Hz, width about 3 Hz' : 'off');
+}
+function process(v, c) {
+  if ($('dc').checked) {
+    if (!primed[c]) { primed[c] = 1; hpX[c] = v; hpY[c] = 0; }
+    const y = v - hpX[c] + R * hpY[c]; hpX[c] = v; hpY[c] = y; v = y;
+  }
+  if ($('nt').checked && k) {
+    for (let j = 0; j < Number($('ord').value); j++) {
+      const m = nz[c][j];
+      const y = k.b0 * v + k.b1 * m.x1 + k.b0 * m.x2 - k.a1 * m.y1 - k.a2 * m.y2;
+      m.x2 = m.x1; m.x1 = v; m.y2 = m.y1; m.y1 = y; v = y;
+    }
+  }
+  return v;
+}
+function clearAll() { alloc(); setupFilters(); }
+
+// ---------- incoming frames ----------
+function pushFrame(v) {
+  const i = head;
+  for (let c = 0; c < CH; c++) data[c][i] = process(v[c], c);
+  valid[i] = 1;
+  for (let g = 1; g <= GAP; g++) valid[(i + g) % range] = 0;   // gap ahead of the cursor
+  head = (i + 1) % range;
+  total++; frames++;
+}
+function onBle(dv) {
+  const n = Math.floor(dv.byteLength / FRAME_BYTES);
+  if (!n || dv.byteLength % FRAME_BYTES) { bad++; if (!n) return; }
+  for (let f = 0; f < n; f++) {
+    const v = [];
+    for (let c = 0; c < CH; c++) {
+      const o = f * FRAME_BYTES + c * 3;
+      let x = dv.getUint8(o) | (dv.getUint8(o + 1) << 8) | (dv.getUint8(o + 2) << 16);
+      if (x & 0x800000) x -= 0x1000000;
+      v.push(x);
+    }
+    pushFrame(v);
+  }
+}
+function onLine(line) {
+  line = line.trim(); if (!line) return;
+  const p = line.split(',');
+  if (p.length !== CH || !p.every(s => /^-?\d+$/.test(s.trim()))) { bad++; return; }
+  pushFrame(p.map(Number));
+}
+
+// ---------- Bluetooth ----------
+async function connectBle() {
+  if (!navigator.bluetooth) { log('Web Bluetooth is not available. Use Edge or Chrome on a supported system.'); return; }
+  try {
+    const opts = $('all').checked ? {acceptAllDevices: true, optionalServices: [SERVICE]}
+                                  : {filters: [{services: [SERVICE]}]};
+    dev = await navigator.bluetooth.requestDevice(opts);
+    log('Selected: ' + (dev.name || '(no name)'));
+    dev.addEventListener('gattserverdisconnected', () => { log('Bluetooth device disconnected.'); stopAll(true); });
+    setState('Connecting…');
+    const srv = await dev.gatt.connect();
+    const svc = await srv.getPrimaryService(SERVICE);
+    const chr = await svc.getCharacteristic(CHAR);
+    chr.addEventListener('characteristicvaluechanged', e => onBle(e.target.value));
+    await chr.startNotifications();
+    source = 'Bluetooth'; $('mSrc').textContent = source;
+    clearAll(); setState('Connected · ' + (dev.name || 'BLE'), true);
+    log('Notifications started.');
+  } catch (e) {
+    log('Bluetooth: ' + e.message);
+    setState('Disconnected', false, e.name !== 'NotFoundError');
+    dev = null;
+  }
+}
+
+// ---------- USB serial ----------
+async function connectUsb() {
+  if (!('serial' in navigator)) { log('Web Serial is not available. Use Edge or Chrome.'); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({baudRate: Number($('baud').value) || 500000});
+    source = 'USB serial'; $('mSrc').textContent = source;
+    clearAll(); setState('Connected · USB', true);
+    keepReading = true; readSerial();
+  } catch (e) { log('USB: ' + e.message); setState('Disconnected', false, e.name !== 'NotFoundError'); port = null; }
+}
+async function readSerial() {
+  const dec = new TextDecoder(); let buf = '';
+  while (port && port.readable && keepReading) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const {value, done} = await reader.read(); if (done) break;
+        buf += dec.decode(value, {stream: true});
+        let i; while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+      }
+    } catch (e) { log('Serial read: ' + e.message); }
+    finally { reader.releaseLock(); reader = null; }
+  }
+  try { if (port) await port.close(); } catch (e) {}
+  port = null; if (source === 'USB serial') stopAll(true);
+}
+
+// ---------- demo ----------
+function startDemo() {
+  source = 'Demo'; $('mSrc').textContent = source; clearAll(); setState('Demo signal', true);
+  const fs = Number($('fs').value) || 250; let t = 0, last = performance.now(), acc = 0;
+  demoTimer = setInterval(() => {
+    const now = performance.now(); acc += (now - last) / 1000 * fs; last = now;
+    while (acc >= 1) {
+      acc--; t += 1 / fs; const v = [];
+      for (let c = 0; c < CH; c++)
+        v.push(Math.round(20 * Math.sin(2 * Math.PI * (9 + c) * t) + 8 * Math.sin(2 * Math.PI * 22 * t + c)
+          + 30 * Math.sin(2 * Math.PI * 50 * t) + (Math.random() - .5) * 12 + 200));
+      pushFrame(v);
+    }
+  }, 20);
+}
+
+// ---------- disconnect ----------
+async function stopAll(fromEvent) {
+  keepReading = false;
+  if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch (e) {}
+  dev = null; source = '—'; $('mSrc').textContent = source;
+  setState('Disconnected', false, false);
+  if (!fromEvent) log('Disconnected.');
+}
+
+// ---------- drawing ----------
+const cv = $('scope'), ctx = cv.getContext('2d');
+function render() {
+  const box = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = box.width, H = box.height, left = 80, right = 12, top = 10, bottom = 22;
+  const plotW = Math.max(1, W - left - right), row = (H - top - bottom) / CH, fs = Number($('fs').value) || 250;
+  const sc = $('scale').value;
+  ctx.fillStyle = '#08101d'; ctx.fillRect(0, 0, W, H); ctx.textBaseline = 'middle';
+  for (let c = 0; c < CH; c++) {
+    const y = top + c * row, mid0 = y + row / 2, half = row * 0.39;
+    ctx.fillStyle = c % 2 ? '#0a1522' : '#09131f'; ctx.fillRect(left, y, plotW, row);
+    ctx.strokeStyle = '#263448'; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo(left, mid0); ctx.lineTo(W - right, mid0); ctx.moveTo(left, y + row); ctx.lineTo(W - right, y + row); ctx.stroke();
+    let mid = 0, amp = Number(sc) || 1;
+    if (sc === 'auto') {
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < range; i++) if (valid[i]) { const v = data[c][i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      if (mn !== Infinity) { mid = (mn + mx) / 2; amp = Math.max(1, (mx - mn) / 2) * 1.15; }
+    }
+    ctx.fillStyle = COLORS[c]; ctx.font = '11px system-ui'; ctx.fillText('CH' + (c + 1), 10, mid0 - 9);
+    ctx.fillStyle = '#849ab6'; ctx.font = '10px system-ui'; ctx.fillText('±' + Math.round(amp).toLocaleString('en-US') + ' µV', 10, mid0 + 9);
+    ctx.strokeStyle = COLORS[c]; ctx.lineWidth = 1.15; ctx.beginPath();
+    let pen = false;
+    for (let i = 0; i < range; i++) {
+      if (!valid[i]) { pen = false; continue; }
+      const x = left + i / Math.max(1, range - 1) * plotW;
+      const py = Math.max(y + 3, Math.min(y + row - 3, mid0 - (data[c][i] - mid) / amp * half));
+      if (pen && i > 0) ctx.lineTo(x, py); else ctx.moveTo(x, py);
+      pen = true;
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#2a3e55'; ctx.fillStyle = '#a6b9ce'; ctx.font = '11px system-ui';
+  for (let i = 0; i <= 5; i++) {
+    const x = left + i * plotW / 5;
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, H - bottom); ctx.stroke();
+    ctx.fillText((i / 5 * range / fs).toFixed(1) + ' s', Math.min(W - 40, x - 12), H - 10);
+  }
+  if (total > 0) {
+    const x = left + head / Math.max(1, range - 1) * plotW;
+    ctx.strokeStyle = '#e9eef5'; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, H - bottom); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#afc0d4'; ctx.font = '15px system-ui'; ctx.fillText('No data yet. Connect a source or start the demo.', left + 20, top + row * 3.8);
+  }
+}
+let lastDraw = 0;
+function loop(t) { if (t - lastDraw > 40) { lastDraw = t; render(); } requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+
+setInterval(() => {
+  const now = performance.now(), dt = (now - lastTick) / 1000; if (dt < .8) return;
+  $('mFps').textContent = (frames / dt).toFixed(0); frames = 0; lastTick = now;
+  $('mTot').textContent = total.toLocaleString('en-US'); $('mBad').textContent = bad;
+}, 1000);
+
+// ---------- wiring ----------
+$('bBle').addEventListener('click', connectBle);
+$('bUsb').addEventListener('click', connectUsb);
+$('bDemo').addEventListener('click', startDemo);
+$('bOff').addEventListener('click', () => stopAll(false));
+$('bClear').addEventListener('click', () => { clearAll(); total = 0; bad = 0; });
+$('win').addEventListener('change', clearAll);
+for (const id of ['fs', 'dc', 'nt', 'hz', 'ord']) $(id).addEventListener('change', setupFilters);
+alloc(); setupFilters(); setState('Disconnected', false, false);
+log('Page ready. Secure context: ' + window.isSecureContext + '. Web Bluetooth: ' + !!navigator.bluetooth + '. Web Serial: ' + ('serial' in navigator) + '.');
+})();
+</script>
+</body>
+</html>
