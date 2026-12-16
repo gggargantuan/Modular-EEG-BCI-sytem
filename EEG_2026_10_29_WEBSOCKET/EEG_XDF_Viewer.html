@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EEG XDF Viewer · ADS131M08</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--line:#304157;--txt:#e8eff9;--muted:#a9bad1;--blue:#5fcaff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px system-ui,Segoe UI,Arial,sans-serif}.wrap{max-width:1500px;margin:auto;padding:18px}h1{font-size:23px;margin:0 0 5px}h2{font-size:16px;margin:0 0 11px}.muted{color:var(--muted);font-size:12px}.panel{padding:15px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:12px 0}.row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px}button,select,input{font:inherit;color:var(--txt);border:1px solid #465a73;border-radius:6px;background:#101b2a;min-height:37px;padding:7px 10px}button{background:#233852;cursor:pointer}button.primary{background:#155c82}button:disabled{opacity:.45;cursor:not-allowed}input[type=range]{padding:0;accent-color:var(--blue);min-height:24px}.file{display:none}.metricgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.metric{border:1px solid var(--line);padding:9px;border-radius:7px}.metric b{display:block;font-size:18px;overflow-wrap:anywhere;margin-top:4px}.metric span{font-size:11px;color:var(--muted)}.plotbox{background:#08101d;border:1px solid var(--line);border-radius:7px;overflow:hidden}canvas{width:100%;height:620px;display:block;touch-action:pan-y}.pill{border-radius:15px;border:1px solid var(--line);color:var(--muted);padding:7px 12px}.channels{display:flex;gap:12px;flex-wrap:wrap}.channels label{flex-direction:row;align-items:center;font-size:12px}.channels input{min-height:0;accent-color:var(--blue)}#timeline{width:100%}.help{line-height:1.6}#drop{border:1px dashed #55748d;border-radius:8px;padding:13px;margin-top:10px;text-align:center;color:var(--muted)}#drop.drag{border-color:var(--blue);background:#15354b}#error{color:#ff8b91;white-space:pre-wrap}#stream{max-width:340px}#footer{margin-bottom:16px}.hidden{display:none}@media(max-width:700px){.wrap{padding:9px}canvas{height:490px}}
+</style></head><body><main class="wrap">
+<header><h1>ADS131M08 · EEG XDF Viewer</h1><div class="muted">Самостоятелен браузърен преглед на записани EEG / EMG сигнали · без Node.js, без изпращане на файл в интернет</div></header>
+<section class="panel"><div class="row"><button class="primary" id="open">Отвори XDF файл</button><input class="file" type="file" id="file" accept=".xdf,application/octet-stream"><label>Поток<select id="stream" disabled></select></label><span class="pill" id="state">Няма отворен файл</span></div><div id="drop">Избери .xdf файл или го пусни тук (drag & drop)</div><div id="error" role="alert"></div></section>
+<section class="panel"><div class="metricgrid"><div class="metric"><span>Файл</span><b id="filename">—</b></div><div class="metric"><span>Канали</span><b id="channelCount">—</b></div><div class="metric"><span>Fs (номинална)</span><b id="fs">—</b></div><div class="metric"><span>Семпли</span><b id="count">—</b></div><div class="metric"><span>Продължителност</span><b id="duration">—</b></div><div class="metric"><span>Тип данни</span><b id="datatype">—</b></div></div></section>
+<section class="panel"><div class="row"><label>Показван интервал<select id="window" disabled><option value="1">1 секунда</option><option value="2">2 секунди</option><option value="5" selected>5 секунди</option><option value="10">10 секунди</option><option value="30">30 секунди</option><option value="60">60 секунди</option><option value="300">5 минути</option><option value="0">Целият запис</option></select></label><label>Амплитуда<select id="scale" disabled><option value="auto">Автоматична / канал</option><option value="100">±100 ADC</option><option value="1000">±1 000 ADC</option><option value="10000">±10 000 ADC</option><option value="100000">±100 000 ADC</option><option value="1000000">±1 000 000 ADC</option><option value="8388608">±8 388 608 ADC</option></select></label><button id="prev" disabled>◀ Назад</button><button id="next" disabled>Напред ▶</button><button id="home" disabled>В началото</button><span id="position" class="pill">—</span></div><div style="margin-top:10px"><input type="range" id="timeline" min="0" max="10000" value="0" disabled aria-label="Позиция в записа"></div><div class="channels" id="channels" style="margin-top:9px"></div><div class="plotbox" style="margin-top:10px"><canvas id="scope" aria-label="EEG осцилограми"></canvas></div><div class="muted" style="margin-top:8px">Изобразяват се суровите ADC стойности. За дълги записи се използва min/max редукция по пиксели, за да не се губят пиковете. Плъзгачът навигира по времето. XDF timestamps от нашия монитор са оценени по Fs и броячите, не са хардуерно синхронизирани.</div></section>
+<div class="muted help" id="footer">Поддържа XDF потоци с числови канали (int8, int16, int32, int64, float32 и double64), включително множество потоци. Данните се четат локално. При много големи файлове консумацията на RAM зависи от браузъра.</div>
+</main><script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const COLORS=['#65d0ff','#ffb76c','#77e4b9','#f38fb9','#c4a5ff','#f0db74','#73bfd7','#ff8585'];
+const encoder = new TextDecoder('utf-8');
+const canvas=$('scope'),ctx=canvas.getContext('2d');
+let streams=[],current=null,startTime=0,visible=5;
+function text(id,value){$(id).textContent=value;}
+function fail(error){text('error',error.message || String(error));text('state','Грешка');}
+function readNumber(view,point,bytes,end){
+  if(point+bytes>end)throw Error('Прекъснат XDF файл или неправилна дължина');
+  if(bytes===1)return view.getUint8(point);
+  if(bytes===4)return view.getUint32(point,true);
+  if(bytes===8){const big=view.getBigUint64(point,true);if(big>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Прекалено голям XDF блок');return Number(big);}
+  throw Error('Неподдържана XDF дължина: '+bytes);
+}
+function variable(view,pos,end){
+  if(pos>=end)throw Error('Непълен XDF префикс');
+  const bytes=view.getUint8(pos);pos++;
+  const num=readNumber(view,pos,bytes,end);return {value:num,next:pos+bytes};
+}
+function xmlValue(doc,tag){const node=doc.getElementsByTagName(tag)[0];return node ? node.textContent.trim() : '';}
+function parseXml(bytes){const xml=encoder.decode(bytes);const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('Невалидна XDF XML заглавка');return doc;}
+function getFormatSize(format){if(format==='int8')return 1;if(format==='int16')return 2;if(format==='int32'||format==='float32')return 4;if(format==='int64'||format==='double64')return 8;return 0;}
+function getNumeric(view,pos,format){
+  if(format==='int8')return view.getInt8(pos);
+  if(format==='int16')return view.getInt16(pos,true);
+  if(format==='int32')return view.getInt32(pos,true);
+  if(format==='int64')return Number(view.getBigInt64(pos,true));
+  if(format==='float32')return view.getFloat32(pos,true);
+  if(format==='double64')return view.getFloat64(pos,true);
+  throw Error('Неподдържан формат: '+format);
+}
+function readXdf(buffer){
+  const view=new DataView(buffer),length=buffer.byteLength,bytes=new Uint8Array(buffer);
+  if(length<4||encoder.decode(bytes.subarray(0,4))!=='XDF:')throw Error('Файлът няма XDF: сигнатура');
+  const byId=new Map();let offset=4;
+  while(offset<length){
+    const len=variable(view,offset,length);let pos=len.next;
+    const end=pos+len.value;
+    if(end>length||end<pos||len.value<2)throw Error('Повреден XDF chunk при байт '+offset);
+    const tag=view.getUint16(pos,true);pos+=2;
+    let id=0;
+    if(tag===2||tag===3||tag===4||tag===6){if(pos+4>end)throw Error('Непълен stream ID');id=view.getUint32(pos,true);pos+=4;}
+    if(tag===2){
+      const doc=parseXml(bytes.subarray(pos,end));
+      const count=Number(xmlValue(doc,'channel_count'));const format=xmlValue(doc,'channel_format');
+      if(!Number.isInteger(count)||count<1||count>256)throw Error('Невалиден брой канали');
+      const size=getFormatSize(format);
+      if(!size) {byId.set(id,{id:id,unsupported:true,name:xmlValue(doc,'name')||'Stream '+id,format:format});}
+      else {
+        const labels=Array.from(doc.getElementsByTagName('channel')).map(ch=>{let label=ch.getElementsByTagName('label')[0];return label?label.textContent.trim():'';});
+        const s={id:id,name:xmlValue(doc,'name')||'Stream '+id,fs:Number(xmlValue(doc,'nominal_srate'))||0,count:count,format:format,size:size,labels:labels,times:[],values:Array.from({length:count},()=>[]),unsupported:false,lastTime:null};
+        byId.set(id,s);
+      }
+    }else if(tag===3){
+      const s=byId.get(id);
+      if(!s)throw Error('XDF Samples без StreamHeader (ID='+id+')');
+      if(!s.unsupported){
+        const num=variable(view,pos,end);pos=num.next;
+        if(num.value>100000000)throw Error('Нереалистичен брой семпли в XDF chunk');
+        for(let i=0;i<num.value;i++){
+          if(pos>=end)throw Error('Непълни XDF samples');
+          const stampBytes=view.getUint8(pos);pos++;
+          let stamp;
+          if(stampBytes===8){if(pos+8>end)throw Error('Прекъснат timestamp');stamp=view.getFloat64(pos,true);pos+=8;}
+          else if(stampBytes===0){stamp=s.lastTime===null?0:s.lastTime+(s.fs?1/s.fs:0);}
+          else throw Error('Невалиден XDF timestamp size: '+stampBytes);
+          if(pos+s.count*s.size>end)throw Error('Прекъснат семпъл в XDF');
+          s.times.push(stamp);s.lastTime=stamp;
+          for(let ch=0;ch<s.count;ch++){s.values[ch].push(getNumeric(view,pos,s.format));pos+=s.size;}
+        }
+      }
+    }
+    offset=end;
+  }
+  return Array.from(byId.values()).filter(s=>!s.unsupported && s.times.length>0);
+}
+function fmt(n){return Number(n).toLocaleString('bg-BG',{maximumFractionDigits:2});}
+function bounds(){if(!current||!current.times.length)return [0,0];const a=current.times[0],b=current.times[current.times.length-1];return [Math.min(a,b),Math.max(a,b)];}
+function totalDuration(){const b=bounds();return Math.max(0,b[1]-b[0]);}
+function updateInfo(){
+  if(!current)return;
+  text('channelCount',current.count);text('fs',current.fs?fmt(current.fs)+' Hz':'неизвестна');
+  text('count',fmt(current.times.length));text('duration',fmt(totalDuration())+' s');text('datatype',current.format);
+}
+function updateChannels(){
+  $('channels').replaceChildren();
+  for(let ch=0;ch<current.count;ch++){
+    const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=ch<8;cb.dataset.channel=String(ch);cb.addEventListener('change',draw);
+    const name=document.createElement('span');name.textContent=current.labels[ch]||'CH'+(ch+1);name.style.color=COLORS[ch%COLORS.length];
+    label.append(cb,name);$('channels').append(label);
+  }
+}
+function chooseStream(){
+  current=streams[Number($('stream').value)];if(!current)return;
+  startTime=bounds()[0];visible=Number($('window').value)||totalDuration();
+  updateInfo();updateChannels();draw();
+}
+function getWindow(){const dur=totalDuration();const selected=Number($('window').value);return selected===0?Math.max(0.001,dur):Math.max(0.001,selected);}
+function clampPosition(){const b=bounds();visible=getWindow();const max=Math.max(b[0],b[1]-visible);startTime=Math.min(max,Math.max(b[0],startTime));}
+function binaryLower(array,key){let lo=0,hi=array.length;while(lo<hi){const mid=(lo+hi)>>>1;if(array[mid]<key)lo=mid+1;else hi=mid;}return lo;}
+function draw(){
+  const box=canvas.getBoundingClientRect();const dpr=Math.min(window.devicePixelRatio||1,2);const W=Math.max(1,Math.round(box.width)),H=Math.max(1,Math.round(box.height));
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle='#08101d';ctx.fillRect(0,0,W,H);
+  if(!current)return;
+  clampPosition();const all=Array.from($('channels').querySelectorAll('input:checked')).map(el=>Number(el.dataset.channel));
+  const t=current.times,n=t.length,endTime=startTime+visible;
+  const first=Math.max(0,binaryLower(t,startTime)-1),last=Math.min(n,binaryLower(t,endTime)+1);
+  const left=92,right=18,top=12,bottom=30,plotW=Math.max(1,W-left-right),height=Math.max(1,H-top-bottom),row=height/Math.max(1,all.length);
+  for(let r=0;r<all.length;r++){
+    const ch=all[r],values=current.values[ch],y=top+r*row,center=y+row/2,half=row*0.39;
+    ctx.fillStyle=r%2?'#0a1522':'#09131f';ctx.fillRect(left,y,plotW,row);
+    ctx.strokeStyle='#263448';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,center);ctx.lineTo(W-right,center);ctx.moveTo(left,y+row);ctx.lineTo(W-right,y+row);ctx.stroke();
+    ctx.fillStyle=COLORS[ch%COLORS.length];ctx.font='12px system-ui';ctx.fillText(current.labels[ch]||'CH'+(ch+1),7,center-7);
+    let mid=0,amp=Number($('scale').value);
+    if($('scale').value==='auto'){
+      let min=Infinity,max=-Infinity;
+      for(let i=first;i<last;i++){const v=values[i];if(Number.isFinite(v)){if(v<min)min=v;if(v>max)max=v;}}
+      if(min!==Infinity){mid=(min+max)/2;amp=Math.max(1,(max-min)/2)*1.15;}else amp=1;
+    }
+    ctx.fillStyle='#849ab6';ctx.font='10px system-ui';ctx.fillText('±'+fmt(amp),7,center+11);
+    const count=last-first;
+    ctx.strokeStyle=COLORS[ch%COLORS.length];ctx.lineWidth=1.1;
+    if(count<plotW*2){
+      ctx.beginPath();let started=false;
+      for(let i=first;i<last;i++){
+        if(!Number.isFinite(values[i])){started=false;continue;}
+        const x=left+(t[i]-startTime)/visible*plotW;
+        const py=Math.max(y+2,Math.min(y+row-2,center-(values[i]-mid)/amp*half));
+        if(!started){ctx.moveTo(x,py);started=true;}else ctx.lineTo(x,py);
+      }
+      ctx.stroke();
+    }else{
+      const low=new Float64Array(Math.ceil(plotW)+1),high=new Float64Array(Math.ceil(plotW)+1);
+      low.fill(Infinity);high.fill(-Infinity);
+      for(let i=first;i<last;i++){
+        const v=values[i];if(!Number.isFinite(v))continue;
+        const x=Math.floor((t[i]-startTime)/visible*plotW);if(x<0||x>=low.length)continue;
+        if(v<low[x])low[x]=v;if(v>high[x])high[x]=v;
+      }
+      ctx.beginPath();for(let x=0;x<low.length;x++){
+        if(low[x]===Infinity)continue;
+        const p1=Math.max(y+2,Math.min(y+row-2,center-(low[x]-mid)/amp*half));
+        const p2=Math.max(y+2,Math.min(y+row-2,center-(high[x]-mid)/amp*half));
+        ctx.moveTo(left+x,p1);ctx.lineTo(left+x,p2);
+      }ctx.stroke();
+    }
+  }
+  ctx.strokeStyle='#2a3e55';ctx.fillStyle='#a6b9ce';ctx.font='11px system-ui';
+  for(let k=0;k<=5;k++){
+    const x=left+k*plotW/5;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,H-bottom);ctx.stroke();
+    ctx.fillText(fmt((startTime-t[0])+visible*k/5)+' s',Math.min(W-74,x-10),H-10);
+  }
+  const duration=totalDuration(),available=Math.max(0,duration-visible);
+  $('timeline').value=available>0?Math.round((startTime-t[0])/available*10000):0;
+  text('position',fmt(startTime-t[0])+' – '+fmt(Math.min(duration,startTime-t[0]+visible))+' s');
+}
+async function openFile(file){
+  if(!file)return;text('state','Четене…');text('error','');
+  try{
+    const buffer=await file.arrayBuffer();
+    const parsed=readXdf(buffer);
+    if(!parsed.length)throw Error('Няма поддържан числов поток със семпли в този XDF файл');
+    streams=parsed;text('filename',file.name);$('stream').replaceChildren();
+    for(let i=0;i<streams.length;i++){
+      const option=document.createElement('option');option.value=String(i);option.textContent=streams[i].name+' · '+streams[i].fs+' Hz · '+streams[i].times.length+' семпла';$('stream').append(option);
+    }
+    for(const id of ['stream','window','scale','prev','next','home','timeline'])$(id).disabled=false;
+    $('stream').value='0';chooseStream();text('state','Отворен · '+streams.length+' поток(а)');
+  }catch(error){streams=[];current=null;fail(error);draw();}
+}
+$('open').addEventListener('click',()=>$('file').click());
+$('file').addEventListener('change',event=>openFile(event.target.files[0]));
+$('stream').addEventListener('change',chooseStream);
+$('window').addEventListener('change',draw);$('scale').addEventListener('change',draw);
+$('timeline').addEventListener('input',()=>{if(!current)return;const b=bounds(),available=Math.max(0,totalDuration()-getWindow());startTime=b[0]+Number($('timeline').value)/10000*available;draw();});
+$('prev').addEventListener('click',()=>{startTime-=getWindow()*0.8;draw();});
+$('next').addEventListener('click',()=>{startTime+=getWindow()*0.8;draw();});
+$('home').addEventListener('click',()=>{startTime=bounds()[0];draw();});
+for(const name of ['dragenter','dragover'])$('drop').addEventListener(name,event=>{event.preventDefault();$('drop').classList.add('drag');});
+for(const name of ['dragleave','drop'])$('drop').addEventListener(name,event=>{event.preventDefault();$('drop').classList.remove('drag');});
+$('drop').addEventListener('drop',event=>{if(event.dataTransfer.files.length)openFile(event.dataTransfer.files[0]);});
+window.addEventListener('resize',draw);draw();
+})();
+</script></body></html>

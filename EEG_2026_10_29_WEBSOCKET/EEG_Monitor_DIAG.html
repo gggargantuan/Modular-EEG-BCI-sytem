@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADS131M08 · EEG WebSocket Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--border:#304157;--text:#e8eff9;--muted:#a9bad1;--blue:#5fcaff;--green:#74e4b1;--red:#ff8b91}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,Segoe UI,sans-serif}.wrap{max-width:1440px;margin:auto;padding:18px}h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:0 0 12px}.sub,.hint{color:var(--muted);font-size:12px}.top{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:15px}.pill{padding:7px 12px;border:1px solid var(--border);border-radius:18px;color:var(--muted)}.pill.on{color:var(--green);border-color:#367c65}.pill.err{color:var(--red);border-color:#8b424d}.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:15px;margin-bottom:12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px}input,select,button{font:inherit;border-radius:6px;border:1px solid #465a73;padding:9px 11px;min-height:39px;background:#101b2a;color:var(--text)}input[type=text]{min-width:230px}button{cursor:pointer;background:#233852}button.primary{background:#155c82;border-color:#327da4}button:disabled{opacity:.45;cursor:not-allowed}button:hover:not(:disabled){filter:brightness(1.15)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.metric{border:1px solid var(--border);border-radius:7px;padding:10px}.metric strong{display:block;font-size:20px;font-variant-numeric:tabular-nums;margin-top:3px}.metric span{font-size:11px;color:var(--muted)}.scope{width:100%;height:630px;display:block;border-radius:6px;background:#08101d}.scope-wrap{overflow:hidden;border:1px solid var(--border);border-radius:7px}.log{height:160px;overflow:auto;background:#091321;border-radius:6px;padding:9px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px ui-monospace,monospace}.dc-toggle{flex-direction:row;align-items:center;gap:9px;font-size:14px;color:var(--text);padding:5px 0}.dc-toggle input{min-height:0;width:18px;height:18px;accent-color:#5fcaff}.small{font-size:12px;color:var(--muted);margin-top:8px}.control{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:760px){.control{grid-template-columns:1fr}.wrap{padding:10px}.scope{height:540px}input[type=text]{min-width:0;width:100%}}
+</style>
+</head>
+<body><main class="wrap">
+<div class="top"><div><h1>ADS131M08 · EEG / EMG</h1><div class="sub">ESP32-C3 · 8 канала · 24 бита до 2000 Hz / 16 бита при 4000 Hz · WebSocket порт 81</div></div><span class="pill" id="status">● Изключен</span></div>
+<section class="panel"><div class="row"><label style="flex:1;min-width:220px">WebSocket URL<input id="url" type="text" value="ws://10.228.196.127:81" spellcheck="false"></label><button id="connect" class="primary">Свържи</button><button id="disconnect" disabled>Прекъсни</button><button id="start" disabled>START</button><button id="stop" disabled>STOP</button><button id="get" disabled>GET</button><button id="report" disabled>REPORT</button></div><div class="small">Телефонът и компютърът трябва да са в една мрежа. Използвай актуалния IP адрес от Serial Monitor.</div></section>
+<section class="panel"><div class="metrics"><div class="metric"><span>Статус на потока</span><strong id="stream">—</strong></div><div class="metric"><span>Fs (от пакет)</span><strong id="fs">—</strong></div><div class="metric"><span>Резолюция (поток)</span><strong id="bits">—</strong></div><div class="metric"><span>Пакети / s</span><strong id="pps">0</strong></div><div class="metric"><span>Семпли / s</span><strong id="sps">0</strong></div><div class="metric"><span>Полезни kbit/s</span><strong id="kbps">0</strong></div><div class="metric"><span>WS пакети общо</span><strong id="packets">0</strong></div><div class="metric"><span>Липсващи блокове*</span><strong id="missing">0</strong></div><div class="metric"><span>ADC skipped (header)</span><strong id="skipped">0</strong></div><div class="metric"><span>Невалидни пакети</span><strong id="bad">0</strong></div><div class="metric"><span>Възстановени блокове</span><strong id="recovered">0</strong></div><div class="metric"><span>Възстановени семпли</span><strong id="recoveredSamples">0</strong></div><div class="metric"><span>Закъснели извън прозореца</span><strong id="expired">0</strong></div></div><div class="small">* Изчислено от номерацията на WebSocket блоковете; не е същото като DRDY пропуски. Скоростта е измерена на браузъра, не е потвърждение от ADC.</div></section>
+<section class="panel"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Осем канала · осцилограми (фиксиран брой точки)</h2><div class="row"><label>Точки на екран<select id="window"><option value="250">250</option><option value="500" selected>500</option><option value="1000">1000</option><option value="2000">2000</option><option value="4000">4000</option></select></label><label>Мащаб<select id="scale"><option value="auto" selected>Автоматичен / канал</option><option value="100">±100 ADC</option><option value="1000">±1 000 ADC</option><option value="10000">±10 000 ADC</option><option value="100000">±100 000 ADC</option><option value="1000000">±1 000 000 ADC</option><option value="8388608">±8 388 608 ADC</option></select></label><button id="clear">Изчисти графиките</button></div></div><div class="scope-wrap"><canvas id="scope" class="scope" aria-label="Осцилограми на осемте канала"></canvas></div><div class="small">Фиксиран брой семпли на екран (независимо от Fs): при увеличаване на Fs синусоидата се разтяга хоризонтално. Сигналът се записва отляво надясно и при достигане на края презаписва отляво. Белият курсор показва текущата позиция. Автоматичният мащаб е независим за всеки канал. Късно пристигнал блок може да попълни свободните позиции в текущия времеви прозорец: възстановените участъци се рисуват с по-дебела жълта линия. Ако прозорецът вече е презаписан, блокът се отхвърля. При включен режекторен филтър осцилограмите показват филтрираните стойности; иначе стойности в 24-битови ADC единици (16-битовите семпли се мащабират ×256 за съпоставима осцилограма), не µV.</div></section>
+<div class="control"><section class="panel"><h2>Настройки на потока</h2><div class="row"><label>Честота (Hz)<select id="rate"><option>250</option><option>500</option><option>1000</option><option>2000</option><option>4000</option></select></label><label>Семпли / пакет<input id="batch" type="number" min="1" max="255" value="10" style="width:100px"></label><label>Буфери<input id="buffers" type="number" min="2" max="32" value="8" style="width:90px"></label><button id="apply" disabled>SET</button></div><div class="small">Команда: <code>SET &lt;Fs&gt; &lt;batch&gt; &lt;buffers&gt; 0 0</code>. Фърмуерът избира batch автоматично: 17 / 36 / 50 според Fs. При 4000 Hz се изпращат 16-битови signed стойности, а при останалите честоти — 24-битови. При промяна на Fs се изчиства графиката.</div></section>
+<section class="panel"><h2>Усилване (PGA)</h2><div class="row"><label>Канал<select id="channel"><option value="ALL">Всички</option><option value="CH1">CH1</option><option value="CH2">CH2</option><option value="CH3">CH3</option><option value="CH4">CH4</option><option value="CH5">CH5</option><option value="CH6">CH6</option><option value="CH7">CH7</option><option value="CH8">CH8</option></select></label><label>Усилване<select id="gain"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option><option value="128">128×</option></select></label><button id="gainSet" disabled>Задай PGA</button><button id="gainGet" disabled>GAIN GET</button></div><div class="small" id="gainRead">Няма прочетени усилвания</div></section></div>
+<section class="panel"><h2>DC Block — високочестотен филтър в ADS131M08</h2>
+<div class="row"><label class="dc-toggle"><input type="checkbox" id="dcEnable"> Включи DC Block</label>
+<label>Долна гранична честота (−3 dB)<select id="dcCode" disabled></select></label>
+<button id="dcSet" disabled>Изпрати настройката</button><button id="dcGet" disabled>Прочети от платката</button></div>
+<div class="small" id="dcPreview">Филтър: изключен</div><div class="small" id="dcRead">Потвърдена настройка от ADC: няма информация</div>
+<div class="small">Показаните стойности са в Hz с два знака след запетаята. При много ниски честоти може да се вижда 0,00 Hz — действителната стойност не е нула и се използва без закръгляване при избора. Когато смениш Fs чрез SET, браузърът избира най-близката честота на среза и изпраща новия код след потвърждение от платката. DC Block не предотвратява насищане на аналоговия вход.</div></section>
+<section class="panel"><h2>Мрежов брум — софтуерен режекторен филтър (JavaScript)</h2>
+<div class="row"><label class="dc-toggle"><input type="checkbox" id="notchEnable"> Включи режекторния филтър</label>
+<label>Мрежова честота<select id="notchFreq"><option value="50" selected>50 Hz</option><option value="60">60 Hz</option></select></label>
+<label>Ред на филтъра<select id="notchOrder"><option value="2" selected>2 (един biquad)</option><option value="4">4 (два последователни biquad)</option></select></label></div>
+<div class="small" id="notchStatus">Изключен · сигналите се показват без софтуерна филтрация</div>
+<div class="small">Режекция с номинална ширина около 3 Hz (Q = f₀/3). Филтърът обработва само визуализираните семпли във всеки от 8-те канала; суровите WebSocket данни и настройките на ADS131M08 не се променят. При нова Fs или настройка състоянието се нулира, за да се избегне остатък от предишния режим.</div></section>
+<section class="panel"><h2>Комуникация и диагностика</h2><div class="row" style="margin-bottom:10px"><label style="flex:1">Ръчна команда<input id="command" type="text" placeholder="Напр. REPORT, GAIN GET" spellcheck="false"></label><button id="send" disabled>Изпрати</button><button id="clearLog">Изчисти журнала</button></div><div class="log" id="log" role="log" aria-live="polite"></div></section>
+</main>
+<script>
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+const CHANNELS=8, HEADER=16;
+const sampleBytes=bits=>bits===16?20:28;
+const COLORS=['#65d0ff','#ffb76c','#77e4b9','#f38fb9','#c4a5ff','#f0db74','#73bfd7','#ff8585'];
+let ws=null, traceSlots=[], traceRange=0, sampleIndex=0,lastCounter=null,lastBlock=null,lastFs=250;
+let packets=0, missing=0,bad=0,skipped=0,recvBytes=0,recvSamples=0,recvPackets=0,latestAt=0;
+let recoveredBlocks=0,recoveredSamples=0,expiredBlocks=0;
+let tStart=performance.now(),lastDraw=0, currentCfg={};
+let confirmedFs=250, actualDcCode=null, pendingFilterAfterSet=null, lastRequestedDc=null;
+// Eight independent channels, up to two cascaded 2nd-order IIR notch sections.
+// RBJ Audio EQ Cookbook biquad notch; Q = center frequency / nominal bandwidth.
+const NOTCH_WIDTH_HZ=3;
+let notchFs=250, notchCoeffs=null, notchMemory=[];
+function resetNotchMemory(){
+  notchMemory=Array.from({length:CHANNELS},()=>Array.from({length:2},()=>({x1:0,x2:0,y1:0,y2:0})));
+}
+function configureNotch(fs){
+  notchFs=fs;resetNotchMemory();
+  const f0=Number($('notchFreq').value);
+  if(!Number.isFinite(fs)||fs<=2*f0){notchCoeffs=null;updateNotchStatus();return;}
+  const w=2*Math.PI*f0/fs, q=f0/NOTCH_WIDTH_HZ;
+  const alpha=Math.sin(w)/(2*q), a0=1+alpha;
+  notchCoeffs={b0:1/a0,b1:-2*Math.cos(w)/a0,b2:1/a0,
+    a1:-2*Math.cos(w)/a0,a2:(1-alpha)/a0};
+  updateNotchStatus();
+}
+function updateNotchStatus(){
+  const on=$('notchEnable').checked;
+  $('notchFreq').disabled=!on;$('notchOrder').disabled=!on;
+  $('notchStatus').textContent=!on?'Изключен · визуализация на суровите стойности':
+    !notchCoeffs?'Невалидна Fs за тази честота':
+    `Активен · ${$('notchFreq').value} Hz · ширина ≈ ${NOTCH_WIDTH_HZ} Hz · ред ${$('notchOrder').value} · Fs=${notchFs} Hz · само в браузъра`;
+}
+function notchSample(value,ch){
+  if(!$('notchEnable').checked||!notchCoeffs)return value;
+  const k=notchCoeffs, sections=Number($('notchOrder').value)/2;
+  let out=value;
+  for(let j=0;j<sections;j++){
+    const m=notchMemory[ch][j];
+    const y=k.b0*out+k.b1*m.x1+k.b2*m.x2-k.a1*m.y1-k.a2*m.y2;
+    m.x2=m.x1;m.x1=out;m.y2=m.y1;m.y1=y;
+    out=y;
+  }
+  return Math.max(-8388608,Math.min(8388607,Math.round(out)));
+}
+for(const id of ['notchEnable','notchFreq','notchOrder']){
+  $(id).addEventListener('change',()=>{configureNotch(lastFs);clearSamples();});
+}
+configureNotch(lastFs);
+
+function log(message){const line=`[${new Date().toLocaleTimeString()}] ${message}`;const area=$('log');area.textContent+=(area.textContent?'\n':'')+line;const a=area.textContent.split('\n');if(a.length>220)area.textContent=a.slice(-180).join('\n');area.scrollTop=area.scrollHeight;}
+function connectionState(s,ok=false,error=false){$('status').textContent='● '+s;$('status').className='pill '+(ok?'on':error?'err':'');for(const id of ['start','stop','get','report','apply','gainSet','gainGet','dcGet','send'])$(id).disabled=!ok;$('dcSet').disabled=!ok;$('dcCode').disabled=!$('dcEnable').checked;$('connect').disabled=ok||s==='Свързване…';$('disconnect').disabled=!ok;}
+function send(msg){if(!ws||ws.readyState!==WebSocket.OPEN){log('Няма активна връзка');return;}ws.send(msg);log('→ '+msg);}
+function clearSamples(){traceSlots=[];traceRange=0;sampleIndex=0;lastCounter=null;lastBlock=null;lastDraw=0;resetNotchMemory();}
+function ensureTraceRange(){
+  const range=Math.max(1,Number($('window').value)||500);
+  if(traceRange!==range){traceRange=range;traceSlots=new Array(range);}
+  return range;
+}
+// TI ADS131M08 Table 8-4, values at 4000 samples/s; scale linearly with Fs.
+const CORNER_4K=[0,181,84.8,41.1,20.2,10,4.99,2.49,1.24,0.622,0.311,0.155,0.0777,0.0389,0.0194,0.0097];
+function dcExact(code,fs){return CORNER_4K[code]*fs/4000;}
+function dcHz(code,fs){return dcExact(code,fs).toFixed(2).replace('.',',')+' Hz';}
+function nearestDc(hz,fs){if(!Number.isFinite(hz)||hz<=0)return 8;let best=1,err=Infinity;for(let c=1;c<=15;c++){const e=Math.abs(Math.log(dcExact(c,fs)/hz));if(e<err){err=e;best=c;}}return best;}
+function setDcPreview(){let code=Number($('dcCode').value)||8;let fs=Number($('rate').value)||confirmedFs;
+  $('dcCode').disabled=!$('dcEnable').checked;
+  $('dcPreview').textContent=$('dcEnable').checked?`Избор: ${dcHz(code,fs)} · Fs=${fs} Hz · код ${code}`:'Избор: DC Block изключен (нулева гранична честота не се задава)';
+}
+function updateDcLabels(){let fs=Number($('rate').value)||confirmedFs,choice=$('dcCode').value||'8';for(const opt of $('dcCode').options){let code=Number(opt.value);opt.textContent=`${dcHz(code,fs)}  ·  DCBLOCK=${code}`;}$('dcCode').value=choice;setDcPreview();}
+function sendDcCode(code){lastRequestedDc=code;send(`DC ${code}`);}
+function setDcOnBoard(){sendDcCode($('dcEnable').checked?Number($('dcCode').value):0);}
+function reflectDcFromBoard(code,fs){actualDcCode=code;if(fs&&[250,500,1000,2000,4000].includes(fs))confirmedFs=fs;
+  // Keep a user-selected future target while SET is in progress.
+  if(!pendingFilterAfterSet){$('dcEnable').checked=code!==0;if(code!==0)$('dcCode').value=String(code);}
+  updateDcLabels();$('dcRead').textContent=code===0?`Платката потвърди: DC Block OFF, Fs=${confirmedFs} Hz`:`Платката потвърди: ${dcHz(code,confirmedFs)}, код ${code}, Fs=${confirmedFs} Hz`;
+}
+for(let code=1;code<=15;code++){let opt=document.createElement('option');opt.value=String(code);$('dcCode').append(opt);}$('dcCode').value='8';updateDcLabels();
+$('dcEnable').addEventListener('change',()=>{setDcPreview();if(ws&&ws.readyState===WebSocket.OPEN)setDcOnBoard();});
+$('dcCode').addEventListener('change',()=>{setDcPreview();if($('dcEnable').checked&&ws&&ws.readyState===WebSocket.OPEN)setDcOnBoard();});
+$('rate').addEventListener('change',updateDcLabels);
+let wsAttempt=0, wsTimer=null, wsOpenedAt=0;
+function browserContext(){
+  log(`Страница: ${location.protocol}//${location.host||'(локален файл)'} secure=${window.isSecureContext}`);
+  if(location.protocol==='https:' && $('url').value.trim().startsWith('ws://'))
+    log('ВНИМАНИЕ: HTTPS страницата може да блокира нешифрован ws:// (mixed content).');
+}
+function openWs(){
+  if(ws && (ws.readyState===WebSocket.OPEN || ws.readyState===WebSocket.CONNECTING))return;
+  const url=$('url').value.trim();
+  try{const u=new URL(url);if(!['ws:','wss:'].includes(u.protocol))throw Error('Адресът трябва да започва с ws:// или wss://');}
+  catch(e){log('Невалиден адрес: '+e.message);return;}
+  browserContext();
+  const attempt=++wsAttempt;
+  try{
+    connectionState('Свързване…');
+    log(`Опит #${attempt}: ${url}`);
+    const socket=new WebSocket(url);
+    ws=socket;
+    socket.binaryType='arraybuffer';
+    wsTimer=setTimeout(()=>{
+      if(ws===socket && socket.readyState===WebSocket.CONNECTING){
+        log('Таймаут: браузърът не получи WebSocket handshake до 8 секунди.');
+        socket.close();
+      }
+    },8000);
+    socket.onopen=()=>{
+      if(ws!==socket)return;
+      clearTimeout(wsTimer);wsTimer=null;
+      wsOpenedAt=performance.now();
+      connectionState('Свързан',true);
+      log('OPEN: '+url+' protocol='+socket.protocol);
+      send('PING');send('GET');send('GAIN GET');send('DC GET');
+    };
+    socket.onerror=()=>{
+      if(ws!==socket)return;
+      log('ERROR: браузърът не дава подробности; проверете Console/Network → WS.');
+    };
+    socket.onclose=e=>{
+      if(ws!==socket)return;
+      clearTimeout(wsTimer);wsTimer=null;
+      const live=wsOpenedAt?Math.round(performance.now()-wsOpenedAt):0;
+      connectionState('Изключен',false,true);
+      $('stream').textContent='—';
+      log(`CLOSE: code=${e.code}, clean=${e.wasClean}, reason=${e.reason||'(няма)'}, duration_ms=${live}`);
+      if(e.code===1006)log('1006 = необичайно затваряне; причината не е известна само от този код.');
+      ws=null;wsOpenedAt=0;
+    };
+    socket.onmessage=e=>{
+      if(ws!==socket)return;
+      if(typeof e.data==='string')parseText(e.data);
+      else if(e.data instanceof ArrayBuffer)parseBinary(e.data);
+    };
+  }catch(e){clearTimeout(wsTimer);connectionState('Грешка',false,true);log(String(e));ws=null;}
+}
+function parseText(txt){
+  log('← '+txt);
+  if(txt.startsWith('CONFIG')){
+    const match=Object.fromEntries([...txt.matchAll(/([A-Za-z_]+)=([^\s]+)/g)].map(m=>[m[1],m[2]]));
+    currentCfg=match;
+    const f=Number(match.fs);
+    if([250,500,1000,2000,4000].includes(f)){
+      confirmedFs=f;$('rate').value=String(f);if(notchFs!==f)configureNotch(f);
+    }
+    if(match.batch)$('batch').value=match.batch;
+    if(match.bits)$('bits').textContent=match.bits+' bit';
+    if(match.buffers)$('buffers').value=match.buffers;
+    if(match.running!==undefined)$('stream').textContent=match.running==='1'?'START':'STOP';
+    // Read board state before applying the post-SET filter correction.
+    if(match.dc!==undefined && !pendingFilterAfterSet)reflectDcFromBoard(Number(match.dc),f);
+    // SET is applied on the board only after CONFIG confirms the requested Fs.
+    if(pendingFilterAfterSet && f===pendingFilterAfterSet.fs){
+      const action=pendingFilterAfterSet;pendingFilterAfterSet=null;
+      if(action.enabled){const code=nearestDc(action.hz,confirmedFs);$('dcEnable').checked=true;$('dcCode').value=String(code);updateDcLabels();sendDcCode(code);}
+      else{updateDcLabels();}
+    }else updateDcLabels();
+  }
+  if(txt.startsWith('GAIN'))$('gainRead').textContent=txt;
+  if(txt.startsWith('DC ')){
+    const codeMatch=txt.match(/code=(\d+)/),fsMatch=txt.match(/fs=(\d+)/);
+    if(codeMatch)reflectDcFromBoard(Number(codeMatch[1]),fsMatch?Number(fsMatch[1]):confirmedFs);
+  }
+  if(txt.startsWith('ERR')){pendingFilterAfterSet=null;lastRequestedDc=null;}
+}
+function int16(d,o){const u=d[o]|(d[o+1]<<8);return (u&0x8000)?u-0x10000:u;}
+function int24(d,o){let v=d[o]|(d[o+1]<<8)|(d[o+2]<<16);if(v&0x800000)v-=0x1000000;return v;}
+// Unsigned protocol counters can wrap: signed modular deltas identify older samples.
+function diff16(a,b){return ((a-b+32768)&0xffff)-32768;}
+function diff32(a,b){return ((a-b+0x80000000)>>>0)-0x80000000;}
+function advanceCursor(steps,range){
+  // Explicitly invalidate skipped positions, otherwise an earlier sweep stays visible.
+  if(steps>=range){traceSlots.fill(undefined);}
+  else for(let k=1;k<=steps;k++)traceSlots[(sampleIndex+k-1)%range]=undefined;
+  sampleIndex+=steps;
+}
+// Recompute the visible notch signal in time order after a late insertion.
+// This avoids passing out-of-order samples through a stateful IIR as if new.
+function refilterVisible(){
+  if(!$('notchEnable').checked||!notchCoeffs)return;
+  resetNotchMemory();
+  const first=Math.max(1,sampleIndex-ensureTraceRange()+1);
+  const ordered=traceSlots.filter(p=>p&&p.index>=first&&p.index<=sampleIndex).sort((a,b)=>a.index-b.index);
+  let prev=null;
+  for(const p of ordered){
+    if(prev!==null&&p.index!==prev+1)resetNotchMemory();
+    for(let c=0;c<CHANNELS;c++)p.values[c]=notchSample(p.raw[c],c);
+    prev=p.index;
+  }
+}
+function parseBinary(buffer){
+  const d=new Uint8Array(buffer),v=new DataView(buffer);
+  if(d.length<HEADER||d[0]!==0xCC||d[1]!==0x34||(d[3]!==24&&d[3]!==16)||d[15]!==1){bad++;$('bad').textContent=bad;return;}
+  const n=d[2],fs=v.getUint16(12,true),bits=d[3],stride=sampleBytes(bits);
+  if(n===0||d.length!==HEADER+n*stride||fs===0){bad++;$('bad').textContent=bad;return;}
+  const block=v.getUint32(4,true),skippedFromBoard=v.getUint32(8,true);
+  if(lastFs!==fs){clearSamples();lastFs=fs;configureNotch(fs);}
+  let lateBlock=false;
+  if(lastBlock!==null){
+    const bd=diff32(block,lastBlock);
+    if(bd>1&&bd<1000000)missing+=bd-1;
+    if(bd<0)lateBlock=true;
+    if(bd===0){ // Repeated frame: do not count or draw it twice.
+      return;
+    }
+    if(bd>0)lastBlock=block;
+  }else lastBlock=block;
+  skipped=skippedFromBoard;
+  packets++;recvPackets++;recvSamples+=n;recvBytes+=buffer.byteLength;latestAt=performance.now();
+  $('fs').textContent=fs;$('bits').textContent=bits+' bit';$('packets').textContent=packets.toLocaleString('bg-BG');
+  $('missing').textContent=missing.toLocaleString('bg-BG');$('skipped').textContent=skipped.toLocaleString('bg-BG');
+  const range=ensureTraceRange();
+  let acceptedLate=0,hadExpired=false;
+  for(let i=0;i<n;i++){
+    const offset=HEADER+i*stride;
+    if(d[offset]!==0xAA||d[offset+1]!==0x55){bad++;continue;}
+    const ctr=v.getUint16(offset+2,true);
+    let target,late=false;
+    if(lastCounter===null){advanceCursor(1,range);lastCounter=ctr;target=sampleIndex;}
+    else{
+      const delta=diff16(ctr,lastCounter);
+      if(delta>0){
+        // A larger jump than one complete 16-bit cycle is ambiguous; start fresh.
+        if(delta>10000){clearSamples();ensureTraceRange();advanceCursor(1,range);}
+        else advanceCursor(delta,range);
+        lastCounter=ctr;target=sampleIndex;
+        if(delta>1)resetNotchMemory();
+      }else{
+        target=sampleIndex+delta;late=true;
+      }
+    }
+    if(target<1||sampleIndex-target>=range){hadExpired=true;continue;}
+    const slot=(target-1)%range,previous=traceSlots[slot];
+    // Never overwrite newer points or a position already populated by this block.
+    if(previous&&previous.index>=target)continue;
+    const raw=new Int32Array(CHANNELS),values=new Int32Array(CHANNELS);
+    for(let c=0;c<CHANNELS;c++){
+      raw[c]=bits===24?int24(d,offset+4+c*3):int16(d,offset+4+c*2)*256;
+      values[c]=late?raw[c]:notchSample(raw[c],c);
+    }
+    traceSlots[slot]={index:target,raw,values,recovered:late};
+    if(late)acceptedLate++;
+  }
+  if(acceptedLate){recoveredSamples+=acceptedLate;recoveredBlocks++;refilterVisible();}
+  if(hadExpired&&!acceptedLate)expiredBlocks++;
+  $('recovered').textContent=recoveredBlocks.toLocaleString('bg-BG');
+  $('recoveredSamples').textContent=recoveredSamples.toLocaleString('bg-BG');
+  $('expired').textContent=expiredBlocks.toLocaleString('bg-BG');
+  $('bad').textContent=bad;
+}
+function updateRates(){const now=performance.now(),dt=(now-tStart)/1000;if(dt<0.8)return;$('pps').textContent=(recvPackets/dt).toFixed(1);$('sps').textContent=(recvSamples/dt).toFixed(1);$('kbps').textContent=(recvBytes*8/(dt*1000)).toFixed(1);recvPackets=recvSamples=recvBytes=0;tStart=now;if(ws&&ws.readyState===WebSocket.OPEN&&latestAt&&now-latestAt>3500&&currentCfg.running!=='0')$('stream').textContent='Без данни';}
+const canvas=$('scope'),ctx=canvas.getContext('2d');
+function render(){
+  const box=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);
+  const w=Math.max(1,Math.round(box.width*dpr)),h=Math.max(1,Math.round(box.height*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const W=box.width,H=box.height,left=80,right=12,top=10,bottom=22;
+  const plotW=Math.max(1,W-left-right),row=(H-top-bottom)/8;
+  const range=ensureTraceRange();
+  const scaleVal=$('scale').value;
+  ctx.fillStyle='#08101d';ctx.fillRect(0,0,W,H);
+  ctx.font='11px system-ui,sans-serif';ctx.textBaseline='middle';
+  for(let c=0;c<CHANNELS;c++){
+    const y=top+c*row,center=y+row/2,half=row*0.39;
+    ctx.fillStyle=c%2?'#0a1522':'#09131f';ctx.fillRect(left,y,plotW,row);
+    ctx.strokeStyle='#263448';ctx.lineWidth=1;ctx.beginPath();
+    ctx.moveTo(left,center);ctx.lineTo(W-right,center);
+    ctx.moveTo(left,y+row);ctx.lineTo(W-right,y+row);ctx.stroke();
+    ctx.fillStyle=COLORS[c];ctx.fillText('CH'+(c+1),10,center-9);
+    let mid=0,amp=Number(scaleVal)||1;
+    if(scaleVal==='auto'){
+      let min=Infinity,max=-Infinity;
+      for(let i=0;i<range;i++){
+        const point=traceSlots[i];if(!point)continue;
+        const val=point.values[c];if(val<min)min=val;if(val>max)max=val;
+      }
+      if(min!==Infinity){mid=(min+max)/2;amp=Math.max(1,(max-min)/2)*1.15;}
+    }
+    ctx.fillStyle='#849ab6';ctx.font='10px system-ui';
+    ctx.fillText('±'+Math.round(amp).toLocaleString('bg-BG'),10,center+9);
+    ctx.font='11px system-ui';ctx.strokeStyle=COLORS[c];ctx.lineWidth=1.15;
+    ctx.beginPath();let prevIndex=null;
+    for(let i=0;i<range;i++){
+      const point=traceSlots[i];
+      if(!point){prevIndex=null;continue;}
+      const x=left+(i/Math.max(1,range-1))*plotW;
+      const py=Math.max(y+3,Math.min(y+row-3,center-(point.values[c]-mid)/amp*half));
+      // Do not connect traces across the sweep's wrap boundary or missing samples.
+      if(prevIndex!==null&&point.index===prevIndex+1)ctx.lineTo(x,py);
+      else ctx.moveTo(x,py);
+      prevIndex=point.index;
+    }
+    ctx.stroke();
+    // Recovered samples get a separate, thicker trace at their original positions.
+    ctx.strokeStyle='#ffe18a';ctx.lineWidth=2.8;ctx.beginPath();
+    let hasSegment=false;
+    for(let i=0;i<range;i++){
+      const p=traceSlots[i];if(!p||!p.recovered)continue;
+      const x=left+(i/Math.max(1,range-1))*plotW;
+      const py=Math.max(y+3,Math.min(y+row-3,center-(p.values[c]-mid)/amp*half));
+      const preceding=i>0?traceSlots[i-1]:null;
+      const following=i+1<range?traceSlots[i+1]:null;
+      if(preceding&&preceding.index===p.index-1){
+        const px=left+((i-1)/Math.max(1,range-1))*plotW;
+        const ppy=Math.max(y+3,Math.min(y+row-3,center-(preceding.values[c]-mid)/amp*half));
+        ctx.moveTo(px,ppy);ctx.lineTo(x,py);hasSegment=true;
+      }
+      if(following&&following.index===p.index+1){
+        const nx=left+((i+1)/Math.max(1,range-1))*plotW;
+        const npy=Math.max(y+3,Math.min(y+row-3,center-(following.values[c]-mid)/amp*half));
+        ctx.moveTo(x,py);ctx.lineTo(nx,npy);hasSegment=true;
+      }
+      if(!preceding&&!following){ctx.moveTo(x-1.5,py);ctx.lineTo(x+1.5,py);hasSegment=true;}
+    }
+    if(hasSegment)ctx.stroke();
+  }
+  ctx.strokeStyle='#2a3e55';ctx.fillStyle='#a6b9ce';ctx.font='11px system-ui';
+  for(let i=0;i<=5;i++){
+    const x=left+i*plotW/5;
+    ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,H-bottom);ctx.stroke();
+    ctx.fillText(`${Math.round(i/5*range)} smp`,Math.min(W-57,x-14),H-10);
+  }
+  if(sampleIndex>0){
+    // Sweep cursor moves left -> right; old data remain until overwritten.
+    const slot=sampleIndex%range;
+    const x=left+slot/Math.max(1,range-1)*plotW;
+    ctx.strokeStyle='#e9eef5';ctx.lineWidth=1;ctx.beginPath();
+    ctx.moveTo(x,top);ctx.lineTo(x,H-bottom);ctx.stroke();
+  }else{
+    ctx.fillStyle='#afc0d4';ctx.font='15px system-ui';
+    ctx.fillText('Няма получени EEG данни',left+20,top+row*3.8);
+  }
+}
+function animation(t){if(t-lastDraw>55){lastDraw=t;render();}requestAnimationFrame(animation);}requestAnimationFrame(animation);setInterval(updateRates,1000);
+$('connect').addEventListener('click',openWs);$('disconnect').addEventListener('click',()=>{if(ws){log('Ръчно прекъсване');ws.close(1000,'User disconnect');}});$('start').addEventListener('click',()=>send('START'));$('stop').addEventListener('click',()=>send('STOP'));$('get').addEventListener('click',()=>send('GET'));$('report').addEventListener('click',()=>send('REPORT'));$('clear').addEventListener('click',()=>{clearSamples();log('Графиките са изчистени');});$('window').addEventListener('change',()=>{clearSamples();log('Нов брой точки — ново запълване отляво');});$('clearLog').addEventListener('click',()=>$('log').textContent='');
+$('apply').addEventListener('click',()=>{const fs=Number($('rate').value),batch=Number($('batch').value),buffers=Number($('buffers').value);if(![250,500,1000,2000,4000].includes(fs)||!Number.isInteger(batch)||batch<1||batch>255||!Number.isInteger(buffers)||buffers<2||buffers>32){log('Невалидни настройки');return;}const enabled=$('dcEnable').checked;const hz=dcExact(Number($('dcCode').value)||8,confirmedFs);pendingFilterAfterSet={fs,enabled,hz};clearSamples();send(`SET ${fs} ${batch} ${buffers} 0 0`);});$('gainSet').addEventListener('click',()=>send(`GAIN ${$('channel').value} ${$('gain').value}`));$('gainGet').addEventListener('click',()=>send('GAIN GET'));$('dcSet').addEventListener('click',setDcOnBoard);$('dcGet').addEventListener('click',()=>send('DC GET'));$('send').addEventListener('click',()=>{let v=$('command').value.trim();if(v)send(v);});$('command').addEventListener('keydown',e=>{if(e.key==='Enter')$('send').click();});$('url').addEventListener('keydown',e=>{if(e.key==='Enter')openWs();});
+log('Диагностична версия 2026-10-29. Въведи IP адреса на ESP32-C3 и натисни „Свържи“.');browserContext();
+})();
+</script></body></html>
